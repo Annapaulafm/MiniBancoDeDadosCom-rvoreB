@@ -48,5 +48,5 @@ int btree_alocar_pagina(ArvoreB *, const PaginaB *);
 bool btree_buscar(ArvoreB *, int, int64_t *);
 bool btree_inserir(ArvoreB *, int, int64_t);
 bool btree_remover(ArvoreB *, int);
-void btree_imprimir(ArvoreB *);
+void btree_imprimir(ArvoreB *); 
 #endif

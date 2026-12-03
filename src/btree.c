@@ -397,7 +397,7 @@ static bool inserir_na_pagina_sem_overflow(
      *             ← pagina.offsets_dados[i]
      */
 
-    if(pagina->chaves == MAX_CHAVES){
+    if(pagina->quantidade == MAX_CHAVES){
         return false;
     }
 
@@ -438,10 +438,10 @@ static bool inserir_na_pagina_sem_overflow(
      */
 
     pagina->chaves[posicao] = chave;
-    pagina->offsets_dados[posicao] = offset_pagina;
+    pagina->offsets_dados[posicao] = offset_dados;
 
     pagina->filhos[posicao + 1] = filho_direito;
-    pagina->quantidade = pagina->quantidade + 1;
+    pagina->quantidade ++;
 
     return true;
     
@@ -740,8 +740,7 @@ static Promocao inserir_recursivo(
      */
 
     int numeroFilho = pagina.filhos[posicao];
-    Promocao promocao = inserir_recursivo(numeroFilho, chave, offset_dados);
-
+    Promocao promocao = inserir_recursivo(arvore, numeroFilho, chave, offset_dados);
     /*     ------------------------------------------------
      *     4. FILHO NÃO FEZ SPLIT
      *     ------------------------------------------------
@@ -796,9 +795,9 @@ static Promocao inserir_recursivo(
 
     int pos_pai = encontrar_posicao(&pagina, promocao.chave);
     if(pagina.quantidade < MAX_CHAVES){
-        inserir_na_pagina_sem_overflow(&pagina, promocao.chave, promocao.offset_dados, promocao.nova_pagina_direita);
+        inserir_na_pagina_sem_overflow(&pagina, pos_pai, promocao.chave, promocao.offset_dados, promocao.nova_pagina_direita);
         btree_escrever_pagina(arvore, numero_pagina, &pagina);
-        resultado;
+        return resultado;
     }else{
         return dividir_e_inserir(arvore, numero_pagina, &pagina, pos_pai, promocao.chave, promocao.offset_dados, promocao.nova_pagina_direita);
     }
@@ -999,7 +998,7 @@ bool btree_inserir(
     nova_raiz.folha = false;
     nova_raiz.quantidade = 1;
 
-    nova_raiz.filhos[0] = promocao.chave;
+    nova_raiz.chaves[0] = promocao.chave;
     nova_raiz.offsets_dados[0] = promocao.offset_dados;
 
     nova_raiz.filhos[0] = raiz_antiga;
@@ -1019,6 +1018,77 @@ bool btree_inserir(
  * REMOÇÃO
  * ============================================================ */
 
+//REDISTRUIBUIR_ESQUERDO
+static bool redistribuir_com_esquerdo(ArvoreB *arvore, PaginaB *pai, int num_pai, PaginaB *pagina, int numero, PaginaB *esq, int i)
+{
+    for (int j = pagina->quantidade; j > 0; j--) {
+        pagina->chaves[j] = pagina->chaves[j - 1];
+        pagina->offsets_dados[j] = pagina->offsets_dados[j - 1];
+    }
+    for (int j = pagina->quantidade + 1; j > 0; j--) {
+        pagina->filhos[j] = pagina->filhos[j - 1];
+    }
+    pagina->chaves[0] = pai->chaves[i - 1];
+    pagina->offsets_dados[0] = pai->offsets_dados[i - 1];
+    pagina->filhos[0] = esq->filhos[esq->quantidade];
+    pagina->quantidade++;
+
+    pai->chaves[i - 1] = esq->chaves[esq->quantidade - 1];
+    pai->offsets_dados[i - 1] = esq->offsets_dados[esq->quantidade - 1];
+    esq->quantidade--;
+
+    return btree_escrever_pagina(arvore, pai->filhos[i - 1], esq) && btree_escrever_pagina(arvore, numero, pagina) && btree_escrever_pagina(arvore, num_pai, pai);
+}
+
+//REDISTRIBUIR_DIREITO
+static bool redistribuir_com_direito(ArvoreB *arvore, PaginaB *pai, int num_pai, PaginaB *pagina, int numero, PaginaB *dir, int i)
+{
+    pagina->chaves[pagina->quantidade] = pai->chaves[i];
+    pagina->offsets_dados[pagina->quantidade] = pai->offsets_dados[i];
+    pagina->filhos[pagina->quantidade + 1] = dir->filhos[0];
+    pagina->quantidade++;
+
+    pai->chaves[i] = dir->chaves[0];
+    pai->offsets_dados[i] = dir->offsets_dados[0];
+
+    for (int j = 0; j < dir->quantidade - 1; j++) {
+        dir->chaves[j] = dir->chaves[j + 1];
+        dir->offsets_dados[j] = dir->offsets_dados[j + 1];
+    }
+    for (int j = 0; j < dir->quantidade; j++) {
+        dir->filhos[j] = dir->filhos[j + 1];
+    }
+    dir->quantidade--;
+
+    return btree_escrever_pagina(arvore, pai->filhos[i + 1], dir) && btree_escrever_pagina(arvore, numero, pagina) && btree_escrever_pagina(arvore, num_pai, pai);
+}
+
+//CONCATENAR COM IRMÃO
+static bool concatenar_com_irmao(ArvoreB *arvore, PaginaB *pai, int num_pai, PaginaB *a, const PaginaB *b, int s)
+{
+    a->chaves[a->quantidade] = pai->chaves[s];
+    a->offsets_dados[a->quantidade] = pai->offsets_dados[s];
+    a->quantidade++;
+
+    for (int j = 0; j < b->quantidade; j++) {
+        a->chaves[a->quantidade + j] = b->chaves[j];
+        a->offsets_dados[a->quantidade + j] = b->offsets_dados[j];
+    }
+    for (int j = 0; j <= b->quantidade; j++) {
+        a->filhos[a->quantidade + j] = b->filhos[j];
+    }
+    a->quantidade += b->quantidade;
+    if (!btree_escrever_pagina(arvore, pai->filhos[s], a)) return false;
+
+    for (int j = s; j < pai->quantidade - 1; j++) {
+        pai->chaves[j] = pai->chaves[j + 1];
+        pai->offsets_dados[j] = pai->offsets_dados[j + 1];
+        pai->filhos[j + 1] = pai->filhos[j + 2];
+    }
+    pai->quantidade--;
+    return btree_escrever_pagina(arvore, num_pai, pai);
+}
+
 bool btree_remover(
     ArvoreB *arvore,
     int chave
@@ -1035,7 +1105,42 @@ bool btree_remover(
      *         retornar falso
      */
 
-    
+    if(arvore == NULL || arvore->arquivo == NULL || arvore->cabecalho.raiz == PAGINA_NULA){
+        return false;
+    }
+
+    int caminho[64];
+    int indice[64];
+    int nivel = 0;
+    int numero = arvore->cabecalho.raiz;
+    int posicao;
+    PaginaB pagina;
+
+    while(true){
+        //LÊ A PÁGINA
+        if(!btree_ler_pagina(arvore, numero, &pagina)){
+            return false;
+        }
+
+        //PRIMEIRA POSIÇÃO DA ÁRVORE
+        posicao = encontrar_posicao(&pagina, chave);
+        //ACHOU SAI DO LAÇO DO WHILE
+        if(posicao < pagina.quantidade && pagina.chaves[posicao] == chave){
+            break;
+        }
+
+        //CHEGOU NA FOLHA SEM ACHAR, CHAVE N EXISTE
+        if(pagina.folha){
+            return false;
+        }
+
+        //ATUALIZA OS DADOS
+        caminho[nivel] = numero;
+        indice[nivel] = posicao;
+        nivel++;
+        numero = pagina.filhos[posicao];
+    }
+
     
     /*     ------------------------------------------------
      *     CASO A — CHAVE ESTÁ EM FOLHA
@@ -1051,7 +1156,16 @@ bool btree_remover(
      *         TRATAR_UNDERFLOW(pagina)
      */
 
+    for (int j = posicao; j < pagina.quantidade - 1; j++) { 
+        pagina.chaves[j] = pagina.chaves[j + 1];             
+        pagina.offsets_dados[j] = pagina.offsets_dados[j + 1]; 
+    }
 
+    pagina.quantidade--;
+
+    if (!btree_escrever_pagina(arvore, numero, &pagina)){
+        return false; 
+    } 
     
     /*     ------------------------------------------------
      *     CASO B — CHAVE ESTÁ EM PÁGINA INTERNA
@@ -1071,7 +1185,34 @@ bool btree_remover(
      *     tratar eventual underflow
      */
 
+     //PAG EM CHAVE INTERNA?
+    if (!pagina.folha) {               
+        PaginaB interna = pagina;       
+        int num_interna = numero;       
+        int pos_interna = posicao;      
+        int filho = posicao;           
 
+        //DESCE ATÉ UMA FOLHA
+        while (!pagina.folha) {         
+            caminho[nivel] = numero;    
+            indice[nivel] = filho;      
+            nivel++;                   
+            numero = pagina.filhos[filho];  
+
+            if (!btree_ler_pagina(arvore, numero, &pagina)){
+                return false;
+            }   
+
+            filho = pagina.quantidade;  
+        }
+
+        posicao = pagina.quantidade - 1;    //O PREDECESSOR
+        interna.chaves[pos_interna] = pagina.chaves[posicao];  
+        interna.offsets_dados[pos_interna] = pagina.offsets_dados[posicao]; 
+        if (!btree_escrever_pagina(arvore, num_interna, &interna)){
+            return false;
+        } 
+    }
     
     /* ----------------------------------------------------
      * TRATAMENTO DE UNDERFLOW:
@@ -1093,8 +1234,41 @@ bool btree_remover(
      *     se o pai entrar em underflow
      *         propagar correção para cima
      */
+    while (nivel > 0 && pagina.quantidade < ORDEM) {
+        nivel--;                          
+        int num_pai = caminho[nivel];       
+        int i = indice[nivel];              
+        PaginaB pai, esq, dir;
 
-    
+        if (!btree_ler_pagina(arvore, num_pai, &pai)) return false;
+
+        bool tem_esq = i > 0;
+        bool tem_dir = i < pai.quantidade;
+
+        if (tem_esq && !btree_ler_pagina(arvore, pai.filhos[i - 1], &esq)) return false;
+        if (tem_dir && !btree_ler_pagina(arvore, pai.filhos[i + 1], &dir)) return false;
+
+        /* REDISTRIBUIR COM ESQUERDO */
+        if (tem_esq && esq.quantidade > ORDEM) {
+            return redistribuir_com_esquerdo(arvore, &pai, num_pai, &pagina, numero, &esq, i);
+        }
+        //REDISTRIBUIR COM DIREITO
+        else if (tem_dir && dir.quantidade > ORDEM) {
+            return redistribuir_com_direito(arvore, &pai, num_pai,
+                                            &pagina, numero, &dir, i);
+        }
+        // CONCATENAR COM IRMAO
+        else {
+            int s = tem_esq ? i - 1 : i;            
+            PaginaB *a = tem_esq ? &esq : &pagina;  
+            PaginaB *b = tem_esq ? &pagina : &dir;  
+
+            if (!concatenar_com_irmao(arvore, &pai, num_pai, a, b, s)) return false;
+
+            pagina = pai;
+            numero = num_pai;
+        }
+    }
     
     /* ----------------------------------------------------
      * CASO ESPECIAL DA RAIZ:
@@ -1112,6 +1286,14 @@ bool btree_remover(
      * A implementação da remoção foi deixada como continuação
      * para o Trabalho Prático.
      */
+
+    // RAIZ FICOU VAZIA?
+    if (numero == arvore->cabecalho.raiz && pagina.quantidade == 0) {   
+        arvore->cabecalho.raiz = pagina.folha ? PAGINA_NULA : pagina.filhos[0]; 
+        return salvar_cabecalho(arvore);  
+    }
+
+    return true;    
 }
 
 /* ============================================================
